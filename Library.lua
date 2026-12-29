@@ -1172,4 +1172,277 @@ function Library:Unload()
 	env.PhoneUI = nil
 end
 
+do
+	local white, black = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+	local rgb = Color3.fromRGB
+	local Back, Out = Enum.EasingStyle.Back, Enum.EasingStyle.Quint
+
+	local function grad(o, a, b, rot)
+		return new("UIGradient", { Color = ColorSequence.new(a, b), Rotation = rot or 90 }, o)
+	end
+	local function dot(p, cx, cy, d, color, t)
+		return box(p, cx - d / 2, cy - d / 2, d, d, color, d, t)
+	end
+	local function bar(p, cx, cy, w, h, color, rot, r)
+		local f = box(p, cx, cy, w, h, color, r or 2)
+		f.AnchorPoint, f.Rotation = Vector2.new(0.5, 0.5), rot or 0
+		return f
+	end
+
+	local function clockFace(p, cx, cy, d)
+		dot(p, cx, cy, d, white)
+		for i = 0, 11 do
+			local a = math.rad(i * 30)
+			bar(p, cx + math.sin(a) * d * 0.41, cy - math.cos(a) * d * 0.41, 2, d * 0.07, black, i * 30, 1)
+		end
+		local hands = {}
+		for i, h in ipairs({ { 0.26, 4, black }, { 0.38, 3, black }, { 0.42, 1, rgb(255, 149, 0) } }) do
+			hands[i] = { f = bar(p, cx, cy, h[2], d * h[1], h[3]), len = d * h[1] }
+		end
+		dot(p, cx, cy, 5, rgb(255, 149, 0))
+		local function set()
+			local t = os.date("*t")
+			local angles = { (t.hour % 12 + t.min / 60) * 30, t.min * 6, t.sec * 6 }
+			for i, h in ipairs(hands) do
+				local a = math.rad(angles[i])
+				h.f.Position = UDim2.fromOffset(cx + math.sin(a) * h.len / 2, cy - math.cos(a) * h.len / 2)
+				h.f.Rotation = angles[i]
+			end
+		end
+		set()
+		task.spawn(function()
+			while p.Parent and task.wait(1) do set() end
+		end)
+	end
+
+	local Icons = {
+		Settings = function(i)
+			grad(i, rgb(190, 192, 198), rgb(95, 97, 104))
+			for k = 0, 7 do bar(i, 33, 33, 7, 52, rgb(45, 45, 50), k * 22.5) end
+			dot(i, 33, 33, 44, rgb(45, 45, 50))
+			dot(i, 33, 33, 35, rgb(215, 216, 222))
+			for k = 0, 2 do bar(i, 33, 33, 4, 35, rgb(45, 45, 50), k * 60) end
+			dot(i, 33, 33, 12, rgb(45, 45, 50))
+			dot(i, 33, 33, 5, rgb(215, 216, 222))
+		end,
+		Themes = function(i)
+			local colors = { rgb(255, 149, 0), rgb(255, 204, 0), rgb(120, 200, 65), rgb(50, 190, 170),
+				rgb(60, 140, 240), rgb(130, 100, 220), rgb(215, 90, 180), rgb(245, 75, 75) }
+			for k, c in ipairs(colors) do
+				local a = math.rad((k - 1) * 45)
+				local x, y = 33 + math.sin(a) * 14, 33 - math.cos(a) * 14
+				local petal = bar(i, x, y, 17, 27, c, (k - 1) * 45, 9)
+				petal.BackgroundTransparency = 0.2
+			end
+		end,
+		Configs = function(i)
+			box(i, 11, 17, 22, 12, rgb(60, 170, 245), 4)
+			box(i, 11, 22, 44, 30, rgb(60, 170, 245), 6)
+			grad(box(i, 11, 27, 44, 25, white, 6), rgb(120, 210, 255), rgb(30, 140, 235))
+		end,
+		Calculator = function(i)
+			grad(i, rgb(70, 70, 74), rgb(20, 20, 22))
+			for row = 0, 2 do
+				for col = 0, 2 do
+					dot(i, 17 + col * 16, 17 + row * 16, 13, col == 2 and rgb(255, 149, 0) or rgb(165, 165, 170))
+				end
+			end
+		end,
+		Clock = function(i)
+			grad(i, rgb(45, 45, 48), black)
+			clockFace(i, 33, 33, 56)
+		end,
+		Notes = function(i)
+			grad(box(i, 0, 0, 66, 21, white, 15), rgb(255, 222, 70), rgb(255, 196, 0))
+			box(i, 0, 12, 66, 9, rgb(255, 196, 0))
+			for k = 0, 3 do box(i, 9, 29 + k * 9, 48, 1, rgb(190, 190, 195)) end
+		end,
+	}
+
+	local function styleIcon(cell, name)
+		local icon
+		for _, c in ipairs(cell:GetChildren()) do
+			if c:IsA("Frame") then icon = c break end
+		end
+		if not icon then return end
+		local round = icon:FindFirstChildOfClass("UICorner")
+		if round then round.CornerRadius = UDim.new(0, 15) end
+		local draw = Icons[name]
+		if not draw then return end
+		for _, c in ipairs(icon:GetChildren()) do
+			if c:IsA("UIGradient") or c:IsA("TextLabel") then c:Destroy() end
+		end
+		icon.BackgroundColor3 = white
+		draw(icon)
+	end
+
+	-- overlap fixes: titles no longer run into values
+	local function lastRow(section)
+		for _, c in ipairs(section.card:GetChildren()) do
+			if c:IsA("Frame") and c.LayoutOrder == section.count then return c end
+		end
+	end
+	for method, width in pairs({ AddSlider = 220, AddDropdown = 158, AddMultiDropdown = 148, AddProgress = 220 }) do
+		local old = Section[method]
+		Section[method] = function(self, ...)
+			local result = old(self, ...)
+			local title = lastRow(self):FindFirstChildOfClass("TextLabel")
+			title.Size = UDim2.new(0, width, title.Size.Y.Scale, title.Size.Y.Offset)
+			return result
+		end
+	end
+	local oldLabel = Section.AddLabel
+	function Section:AddLabel(str)
+		local result = oldLabel(self, str)
+		local row = lastRow(self)
+		local label = row:FindFirstChildOfClass("TextLabel")
+		row.AutomaticSize, label.AutomaticSize = Enum.AutomaticSize.Y, Enum.AutomaticSize.Y
+		label.TextTruncate = Enum.TextTruncate.None
+		return result
+	end
+
+	-- Dynamic Island: works with phone open or closed
+	function Library:Notify(title, body, time)
+		if not self.Gui or not self.Screen then return end
+		self.History = self.History or {}
+		table.insert(self.History, 1, { title = tostring(title), body = tostring(body or ""), at = os.date("%H:%M") })
+		if #self.History > 20 then table.remove(self.History) end
+		if self.Silent then return end
+		if self.banner then self.banner:Destroy() end
+
+		local open = self.Screen.Parent.Visible
+		local b = box(open and self.Screen or self.Gui, 0, 0, 124, 36, black, 30)
+		b.AnchorPoint, b.Position = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 11)
+		b.ZIndex, b.ClipsDescendants = 50, true
+		self.banner = b
+
+		local app = box(b, 16, 17, 42, 42, white, 11)
+		grad(app, rgb(90, 200, 250), rgb(10, 110, 255))
+		text(app, tostring(title):sub(1, 1), 0, 0, 42, 42, 22, white, Enum.TextXAlignment.Center, true)
+		local head = text(b, title, 70, 17, 230, 20, 16, white, nil, true)
+		local sub = text(b, body or "", 70, 39, 280, 20, 14, rgb(170, 170, 175))
+		local now = text(b, "now", 310, 17, 42, 20, 13, rgb(130, 130, 135), Enum.TextXAlignment.Right)
+		app.Visible = false
+		for _, l in ipairs({ head, sub, now }) do
+			l.TextTransparency = 1
+			tween(l, 0.5, { TextTransparency = 0 })
+		end
+		task.delay(0.12, function() app.Visible = true end)
+		tween(b, 0.55, { Size = UDim2.fromOffset(370, 76) }, Back)
+
+		task.delay(time or 3, function()
+			if not b.Parent then return end
+			for _, c in ipairs(b:GetChildren()) do
+				if c:IsA("GuiObject") then c.Visible = false end
+			end
+			tween(b, 0.4, { Size = UDim2.fromOffset(124, 36) }, Out)
+			task.delay(0.3, function()
+				if not open then tween(b, 0.25, { Position = UDim2.new(0.5, 0, 0, -50) }) end
+				task.delay(0.3, function() b:Destroy() end)
+			end)
+		end)
+	end
+
+	local function swoosh(parent)
+		for _, s in ipairs({ { 40, 300, 300, 700, 35 }, { 330, 520, 260, 760, 48 }, { 190, 760, 380, 420, 20 } }) do
+			local f = bar(parent, s[1], s[2], s[3], s[4], white, s[5], 150)
+			new("UIGradient", { Rotation = 20, Transparency = NumberSequence.new(0.72, 1) }, f)
+		end
+	end
+
+	local previous = Library.CreatePhone
+	function Library:CreatePhone(config)
+		local Phone = previous(self, config)
+		local screen, gui = self.Screen, self.Gui
+		local body = screen.Parent
+
+		-- SF-like font everywhere
+		local function font(o)
+			if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+				o.Font = o.Font == Enum.Font.GothamBold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSansMedium
+			end
+		end
+		for _, o in ipairs(gui:GetDescendants()) do font(o) end
+		connect(gui.DescendantAdded, font)
+
+		local grid, dock, lock, wall
+		for _, c in ipairs(screen:GetChildren()) do
+			if c:IsA("TextButton") and c.ZIndex == 15 then lock = c end
+			if c:IsA("Frame") and c:FindFirstChildOfClass("UIGradient") then wall = c end
+			for _, g in ipairs(c:GetChildren()) do
+				if g:FindFirstChildOfClass("UIGridLayout") then grid = g end
+				local list = g:FindFirstChildOfClass("UIListLayout")
+				if list and list.FillDirection == Enum.FillDirection.Horizontal then dock = g end
+			end
+		end
+
+		swoosh(wall)
+
+		-- lock screen was see-through (icons overlapped the clock)
+		lock.BackgroundTransparency, lock.BackgroundColor3 = 0, white
+		local lockGrad = new("UIGradient", { Rotation = 65, Color = self.WallGradient.Color }, lock)
+		connect(self.WallGradient:GetPropertyChangedSignal("Color"), function() lockGrad.Color = self.WallGradient.Color end)
+		local art = box(lock, 0, 0, W, H, white, 56, 1)
+		art.ZIndex = 0
+		swoosh(art)
+
+		new("UIStroke", { Color = white, Transparency = 0.65, Thickness = 1 }, dock)
+
+		-- widgets
+		local home = grid.Parent
+		grid.Position, grid.Size = UDim2.fromOffset(24, 268), UDim2.fromOffset(342, 420)
+		local cal = box(home, 22, 72, 164, 164, white, 24)
+		local day = text(cal, "", 16, 14, 132, 20, 15, rgb(255, 59, 48), nil, true)
+		local num = text(cal, "", 16, 34, 132, 52, 46, black)
+		text(cal, "No Events Today", 16, 124, 140, 22, 15, rgb(130, 130, 135))
+		local function date()
+			day.Text, num.Text = string.upper(os.date("%A")), tostring(tonumber(os.date("%d")))
+		end
+		date()
+		local clock = box(home, 204, 72, 164, 164, rgb(28, 28, 30), 24)
+		clockFace(clock, 82, 82, 140)
+		text(home, "Calendar", 22, 240, 164, 18, 12, white, Enum.TextXAlignment.Center)
+		text(home, "Clock", 204, 240, 164, 18, 12, white, Enum.TextXAlignment.Center)
+
+		-- real icons, old and future apps
+		for _, holder in ipairs({ grid, dock }) do
+			for _, cell in ipairs(holder:GetChildren()) do
+				if cell:IsA("Frame") then
+					local app = Phone.List[cell.LayoutOrder]
+					if app then styleIcon(cell, app.name) end
+				end
+			end
+		end
+		local addApp = Phone.AddApp
+		function Phone:AddApp(name, info)
+			local app = addApp(self, name, info)
+			for _, holder in ipairs({ grid, dock }) do
+				for _, cell in ipairs(holder:GetChildren()) do
+					if cell:IsA("Frame") and cell.LayoutOrder == self.count then styleIcon(cell, name) end
+				end
+			end
+			return app
+		end
+
+		-- new open animation: spring up, then screen wakes
+		local sleep = box(screen, 0, 0, W, H, black, 56)
+		sleep.ZIndex, sleep.Active = 48, false
+		connect(body:GetPropertyChangedSignal("Visible"), function()
+			if not body.Visible then return end
+			date()
+			sleep.Visible, sleep.BackgroundTransparency = true, 0
+			task.defer(function()
+				body.Position, body.Rotation = UDim2.fromScale(0.5, 1.6), 9
+				tween(body, 0.8, { Position = UDim2.fromScale(0.5, 0.5), Rotation = 0 }, Back)
+				task.delay(0.35 / math.max(Library.AnimSpeed, 0.1), function()
+					tween(sleep, 0.45, { BackgroundTransparency = 1 })
+					task.delay(0.5 / math.max(Library.AnimSpeed, 0.1), function() sleep.Visible = false end)
+				end)
+			end)
+		end)
+
+		return Phone
+	end
+end
+
 return Library
